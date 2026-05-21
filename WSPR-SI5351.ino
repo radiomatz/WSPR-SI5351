@@ -15,6 +15,8 @@
 #define PWRPIN 2
 #define LED_PIN LED_BUILTIN
 #define PROGID 42  // the answer to the universe and to all 
+#define QUARTZDRIFT 6015 // 1ms/QUARTZDRIFT ms deviation from ideal here on my atmega328 quartz
+
 
 // Class instantiation
 Si5351 si5351;
@@ -47,7 +49,8 @@ unsigned long freq;
 // calib: lower_cal=higher_freq, 1.46 Hz =~ 100 cal
 // SI5351/resp the quartz is very unstable in his frequency when temperature changes on its surface!
 
-long calibration = 74850L;  // 147300L;  // at the moment, if room is warm or even not :-)
+long calibration =  74850L;  // at the moment, if room is warm or even not :-)
+// long calibration = 146400L;  // at the moment, if room is warm or even not :-)
 
 unsigned long mainQRG = WSPR_DEFAULT_FREQ_20m;
 char call[13] = "DM2HR";  // size: max 12 + NULL
@@ -66,8 +69,10 @@ int qrgin = -1;
 #define DELAYZD (DELAY/2+1)
 
 unsigned long now = 0, offset = 0, ltime = 0;
+unsigned long ulrest;
 uint16_t lmin = 0;
 uint8_t lsec = 0, oldsec = 0;
+
 char c = 0;
 uint8_t id = 0;
 
@@ -98,7 +103,7 @@ void getconf() {
   unsigned long f;
   unsigned int off;
 
-  if (sein.compareTo("RESET") == 0 || digitalRead(BUTTON) == LOW) {
+  if (sein.compareTo("RE.ET") == 0 || digitalRead(BUTTON) == LOW) {
     // if button pressed at startup, reset settings
     Serial.println(F("resetting EEPROM ..."));
     Serial.flush();
@@ -142,7 +147,7 @@ void printhelp() {
   Serial.println(F("  +/- for changing Calibration -/+ 1.46Hz"));
   Serial.println(F("  S/s to send Signal@1700(for calib) ON/off"));
   Serial.println(F("  P/p to switch ON/off PA"));
-  Serial.println(F("  RESET to set EEPROM to defaults"));
+  Serial.println(F("  RE.ET to reset EEPROM to defaults"));
   Serial.println(F("  <ESC> to cancel input"));
 }
 
@@ -209,7 +214,7 @@ void prompt() {
   if ( !iauto )
     Serial.print(F("READY@"));
   else {
-    disptime();
+    dispminsec();
     Serial.print('@');
   }
   Serial.print(wsprQRG);
@@ -217,7 +222,7 @@ void prompt() {
 }
 
 
-void disptime() {
+void dispminsec() {
   if ( lmin <  10 )
     Serial.print('0');
   Serial.print(lmin);
@@ -228,16 +233,22 @@ void disptime() {
 }
 
 
-void printtime(unsigned long t) {
-static unsigned long ulrest;
-  lmin = t / 60000;
-  lsec = (t / 1000) % 60;
-  ulrest = t - (lmin * 60000UL) - (lsec * 1000UL);
-  disptime();
+void printtime() {
+  calctime();
+  dispminsec();
   Serial.print('.');
   Serial.print(ulrest);
 }
 
+
+void calctime() {
+  now = millis();
+  ltime = now - offset;
+  ltime = ltime - (ltime / QUARTZDRIFT);
+  lmin = ltime / 60000;
+  lsec = (ltime / 1000) % 60;
+  ulrest = ltime - (lmin * 60000UL) - (lsec * 1000UL);
+}
 
 
 void setup() {
@@ -283,10 +294,7 @@ static bool run = false;
   out = false;
 
   if ( iauto && offset > 0 ) {
-    now = millis();
-    ltime = now - offset;
-    lmin = ltime / 60000;
-    lsec = (ltime / 1000) % 60;
+    calctime();
     if ( ltime % (intervall * 60000UL) <= DELAY ) {
       run = true;
     } else {
@@ -414,7 +422,7 @@ static bool run = false;
             dbm = temp;
           showconf();
           out = true;
-        } else if (sein.compareTo("RESET") == 0) {
+        } else if (sein.compareTo("RE.ET") == 0) {
           getconf();
           out = true;
         } else if (sein.indexOf("m") > 0) {
@@ -474,7 +482,7 @@ static bool run = false;
 
         if (wsprQRG > 0) {
           Serial.print(F(" ... sending now("));
-          printtime(ltime);  
+          printtime();  
           Serial.print(F(") on "));
           Serial.print(mainQRG);
           Serial.print(F(" + "));
