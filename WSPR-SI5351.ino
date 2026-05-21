@@ -369,8 +369,14 @@ static bool run = false;
               break;
 
             case 0x08:  // ^H, Backspace
-              if (sein.length() > 0)
+              if (sein.length() > 0) {
                 sein.remove(sein.length() - 1);
+                Serial.print(' ');
+                Serial.print(c);
+              } else {
+                Serial.print('\r');
+                prompt();
+              }
               break;
 
             default:
