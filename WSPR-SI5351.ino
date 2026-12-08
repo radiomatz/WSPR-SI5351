@@ -12,11 +12,11 @@
 
 // Hardware defines
 #define BUTTON 3
-#define PWRPIN 2
+#define PWRPIN 5
 #define LED_PIN LED_BUILTIN
-#define PROGID 42  // the answer to the universe and to all 
-#define QUARTZDRIFT 6015 // 1ms/QUARTZDRIFT ms deviation from ideal here on my atmega328 quartz
-
+#define PROGID 42  // the answer to the universe and to all
+#define CALIBRATION 100
+#define QUARTZDRIFT 830L  // 1ms/QUARTZDRIFT times deviation from ideal here on my atmega328 quartz
 
 // Class instantiation
 Si5351 si5351;
@@ -49,13 +49,13 @@ unsigned long freq;
 // calib: lower_cal=higher_freq, 1.46 Hz =~ 100 cal
 // SI5351/resp the quartz is very unstable in his frequency when temperature changes on its surface!
 
-long calibration =  74850L;  // at the moment, if room is warm or even not :-)
-// long calibration = 146400L;  // at the moment, if room is warm or even not :-)
+long calibration = 74850L;  // life device
+// long calibration = 146400L;  // test device ::
 
 unsigned long mainQRG = WSPR_DEFAULT_FREQ_20m;
 char call[13] = "DM2HR";  // size: max 12 + NULL
 char loc[7] = "JN58";     // size: max 6 + NULL, but this WSPR takes only 4
-uint8_t dbm = 13;
+uint8_t dbm = 27;
 unsigned int wsprQRG = 1700;  // Standard QRG for Push Button start
 
 // #####################################
@@ -66,17 +66,17 @@ String sein = "";
 int qrgin = -1;
 
 #define DELAY 50
-#define DELAYZD (DELAY/2+1)
+#define DELAYZD (DELAY / 2 + 1)
 
-unsigned long now = 0, offset = 0, ltime = 0;
+unsigned long now = 0, addition = 0, ltime = 0;
 unsigned long ulrest;
 uint16_t lmin = 0;
-uint8_t lsec = 0, oldsec = 0;
-
+uint8_t lhr = 0, lsec = 0, oldsec = 0;
 char c = 0;
 uint8_t id = 0;
 
-uint8_t tx_buffer[255];
+#define TX_BUFFER_SIZE 255
+uint8_t tx_buffer[TX_BUFFER_SIZE];
 uint8_t symbol_count;
 uint16_t tone_delay, tone_spacing;
 bool out = false;
@@ -85,7 +85,7 @@ uint8_t intervall = 0;
 
 void setcalib(int inc) {
   calibration += inc;
-  EEPROM.put(PROGID + sizeof(uint8_t) + sizeof(unsigned long) + sizeof(unsigned int), calibration);
+  EEPROM.put(CALIBRATION, calibration);
   si5351.set_correction(calibration, SI5351_PLL_INPUT_XO);
   si5351.set_pll(SI5351_PLL_FIXED, SI5351_PLLA);
   si5351.pll_reset(SI5351_PLLB);
@@ -112,18 +112,18 @@ void getconf() {
     }
     Serial.println(F("now press RESET!"));
     Serial.flush();
-    while (1);
+    while (1)
+      ;
   }
   EEPROM.get(PROGID, id);
   if (id == PROGID) {
-    EEPROM.get(PROGID + sizeof(uint8_t), f);
-    mainQRG = f;
+    EEPROM.get(PROGID + sizeof(uint8_t), mainQRG);
     EEPROM.get(PROGID + sizeof(uint8_t) + sizeof(unsigned long), off);
     if (off > 1399 && off < 1601) {
       wsprQRG = off;
     }
-    EEPROM.get(PROGID + sizeof(uint8_t) + sizeof(unsigned long) + sizeof(unsigned int), calibration);
     EEPROM.get(PROGID + sizeof(uint8_t) + sizeof(unsigned long) + sizeof(unsigned int) + sizeof(unsigned long), dbm);
+    EEPROM.get(CALIBRATION, calibration);
   }
 }
 
@@ -132,13 +132,14 @@ void saveconf() {
   EEPROM.put(PROGID, PROGID);
   EEPROM.put(PROGID + sizeof(uint8_t), mainQRG);
   EEPROM.put(PROGID + sizeof(uint8_t) + sizeof(unsigned long), wsprQRG);
-  EEPROM.put(PROGID + sizeof(uint8_t) + sizeof(unsigned long) + sizeof(unsigned int), calibration);
+  EEPROM.put(CALIBRATION, calibration);
   EEPROM.put(PROGID + sizeof(uint8_t) + sizeof(unsigned long) + sizeof(unsigned int) + sizeof(unsigned long), dbm);
 }
 
 
 void printhelp() {
   Serial.println(F("*Help - Enter:"));
+  Serial.println(F("  m/w for setting Mode to Morse or WSPR=Standard"));
   Serial.println(F("  <QRG> (1400-1600) or <RETURN> to send"));
   Serial.println(F("  <xx>m for Band: [6m/10m/12m/15m/17m/20m/30m/40m/60m/80m/160m/630m/2190m]"));
   Serial.println(F("  <xx>dbm for setting db info field"));
@@ -147,6 +148,8 @@ void printhelp() {
   Serial.println(F("  +/- for changing Calibration -/+ 1.46Hz"));
   Serial.println(F("  S/s to send Signal@1700(for calib) ON/off"));
   Serial.println(F("  P/p to switch ON/off PA"));
+  Serial.println(F("  time=hhmmss for setting timedisplay"));
+  Serial.println(F("  time to show calculated time"));
   Serial.println(F("  RE.ET to reset EEPROM to defaults"));
   Serial.println(F("  <ESC> to cancel input"));
 }
@@ -174,7 +177,7 @@ void encode() {
   tone_delay = WSPR_DELAY;
 
   // Clear out the transmit buffer
-  memset(tx_buffer, 0, 255);
+  memset(tx_buffer, 0, TX_BUFFER_SIZE);
   // Set the proper frequency and timer CTC depending on mode
   jtencode.wspr_encode(call, loc, dbm, tx_buffer);
 
@@ -211,7 +214,7 @@ void showconf() {
 
 
 void prompt() {
-  if ( !iauto )
+  if (!iauto)
     Serial.print(F("READY@"));
   else {
     dispminsec();
@@ -223,14 +226,32 @@ void prompt() {
 
 
 void dispminsec() {
-  if ( lmin <  10 )
+  if (lhr < 10)
+    Serial.print('0');
+  Serial.print(lhr);
+  Serial.print(':');
+  if (lmin < 10)
     Serial.print('0');
   Serial.print(lmin);
   Serial.print(':');
-  if ( lsec < 10 )
+  if (lsec < 10)
     Serial.print('0');
   Serial.print(lsec);
 }
+
+
+
+
+void calctime() {
+  ltime = now = millis();
+  ltime = ltime + (now / QUARTZDRIFT);
+  ltime = ltime + addition;
+  lhr = ltime / 3600000UL;
+  lmin = (ltime - (lhr * 3600000UL)) / 60000UL;
+  lsec = (ltime / 1000) % 60;
+  ulrest = ltime - (lhr * 3600000UL) - (lmin * 60000UL) - (lsec * 1000UL);
+}
+
 
 
 void printtime() {
@@ -238,16 +259,6 @@ void printtime() {
   dispminsec();
   Serial.print('.');
   Serial.print(ulrest);
-}
-
-
-void calctime() {
-  now = millis();
-  ltime = now - offset;
-  ltime = ltime - (ltime / QUARTZDRIFT);
-  lmin = ltime / 60000;
-  lsec = (ltime / 1000) % 60;
-  ulrest = ltime - (lmin * 60000UL) - (lsec * 1000UL);
 }
 
 
@@ -289,17 +300,17 @@ void setup() {
 
 
 void loop() {
-static bool run = false;
+  static bool run = false;
 
   out = false;
 
-  if ( iauto && offset > 0 ) {
+  if (iauto) {
     calctime();
-    if ( ltime % (intervall * 60000UL) <= DELAY ) {
+    if (ltime % (intervall * 60000UL) <= DELAY) {
       run = true;
     } else {
       run = false;
-      if ( oldsec != lsec ) {
+      if (oldsec != lsec) {
         oldsec = lsec;
         Serial.print(F("\r"));
         prompt();
@@ -307,7 +318,7 @@ static bool run = false;
     }
   }
 
-  if (digitalRead(BUTTON) == LOW || Serial.available() || run ) {
+  if (digitalRead(BUTTON) == LOW || Serial.available() || run) {
 
     if (Serial.available()) {
       do {
@@ -398,27 +409,36 @@ static bool run = false;
         sein.remove(sein.length() - 1);  // remove CR
         Serial.println();
 
-        if ( sein.indexOf("auto") >= 0 ) {
+        if (sein.startsWith("time=")) {
+          sein = sein.substring(5);
+          if (sein.length() == 6) {
+            addition = sein.substring(0, 2).toInt() * 3600000UL;
+            addition += sein.substring(2, 4).toInt() * 60000UL;
+            addition += sein.substring(4, 6).toInt() * 1000UL;
+            addition = addition - millis();
+          }
+          out = true;
+        } else if (sein.startsWith("time")) {
+          Serial.print(F("Time now="));
+          printtime();
+          Serial.println();
+          out = true;
+        } else if (sein.indexOf("auto") >= 0) {
           iauto = true;
-          if ( sein.indexOf("off") < 0 )
+          if (sein.indexOf("off") < 0)
             intervall = sein.substring(4).toInt();
           else {
             iauto = false;
           }
-          if ( iauto ) {
-            if ( offset == 0 ) {
-              Serial.println(F("First run manual for setting start time"));
-              iauto = false;
+          if (iauto) {
+            if (intervall > 9) {
+              intervall += intervall % 2;
+              Serial.print(F("... sending every "));
+              Serial.print(intervall);
+              Serial.println(F(" Minutes or until \"auto off\"."));
             } else {
-              if ( intervall > 9 ) {
-                intervall += intervall % 2;
-                Serial.print(F("... sending every "));
-                Serial.print(intervall);
-                Serial.println(F(" Minutes or until \"auto off\"."));
-              } else {
-                Serial.println(F("Intervall too small (at least 10 Min)"));
-                iauto = false;
-              }
+              Serial.println(F("Intervall too small (at least 10 Min)"));
+              iauto = false;
             }
           }
           out = true;
@@ -426,6 +446,7 @@ static bool run = false;
           int temp = sein.toInt();
           if (temp >= 0 && temp < 43)
             dbm = temp;
+          saveconf();
           showconf();
           out = true;
         } else if (sein.compareTo("RE.ET") == 0) {
@@ -478,17 +499,10 @@ static bool run = false;
 
       if (!out) {
         freq = mainQRG + wsprQRG;
-        now = millis();
-        if ( !iauto && offset == 0 ) {
-          offset = now;
-        }
-        ltime = now - offset;
-        lmin = ltime / 60000UL;
-        lsec = (ltime / 1000) % 60L;
-
+        calctime();
         if (wsprQRG > 0) {
           Serial.print(F(" ... sending now("));
-          printtime();  
+          printtime();
           Serial.print(F(") on "));
           Serial.print(mainQRG);
           Serial.print(F(" + "));
